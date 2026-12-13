@@ -50,6 +50,7 @@ struct Settings {
   uint8_t pause  = 1;   // index into PAUSE_MS
   bool    sound  = true;
   uint8_t cpc    = ENCODER_COUNTS_PER_CLICK;  // raw encoder counts per detent (tuned on the Encoder test screen)
+  uint8_t rot    = 0;   // screen rotation: 0..3 = 0, 90, 180, 270 degrees
 } S;
 
 Preferences prefs;
@@ -61,7 +62,9 @@ void loadSettings() {
   S.pause  = prefs.getUChar("pz", S.pause);
   S.sound  = prefs.getBool("snd", S.sound);
   S.cpc    = prefs.getUChar("cpc", S.cpc);
+  S.rot    = prefs.getUChar("rot", S.rot);
   prefs.end();
+  if (S.rot > 3) S.rot = 0;
   if (S.cpc < 1 || S.cpc > 16) S.cpc = ENCODER_COUNTS_PER_CLICK;
   if (S.bright >= sizeof(BRIGHT_PCT)) S.bright = 3;
   if (S.dim >= sizeof(DIM_MS) / sizeof(DIM_MS[0])) S.dim = 1;
@@ -75,6 +78,7 @@ void saveSettings() {
   prefs.putUChar("pz", S.pause);
   prefs.putBool("snd", S.sound);
   prefs.putUChar("cpc", S.cpc);
+  prefs.putUChar("rot", S.rot);
   prefs.end();
 }
 
@@ -247,14 +251,14 @@ void wake() {
 
 // --------------------------------------------------------------- drawing ----
 struct Row { int16_t x, y, w, h; };
-// Button lists on the round screen: 5 rows (menu) or 6 rows (settings)
+// Button lists on the round screen: 5 rows (menu) or 7 rows (settings)
 const int ROW_W5[5] = {140, 170, 170, 170, 120};
-const int ROW_W6[6] = {120, 170, 170, 170, 170, 120};
+const int ROW_W7[7] = {120, 170, 170, 170, 170, 170, 120};
 
 Row rowRect(int i, int n) {
-  int w   = (n == 6) ? ROW_W6[i] : ROW_W5[i];
-  int h   = (n == 6) ? 30 : 34;
-  int gap = (n == 6) ? 4 : 6;
+  int w   = (n == 7) ? ROW_W7[i] : ROW_W5[i];
+  int h   = (n == 7) ? 26 : 34;
+  int gap = (n == 7) ? 3 : 6;
   int y0  = 120 - (n * h + (n - 1) * gap) / 2;
   return {(int16_t)(120 - w / 2), (int16_t)(y0 + i * (h + gap)), (int16_t)w, (int16_t)h};
 }
@@ -262,7 +266,8 @@ Row rowRect(int i, int n) {
 int hitRow(int x, int y, int n) {
   for (int i = 0; i < n; i++) {
     Row r = rowRect(i, n);
-    if (x >= r.x - 5 && x < r.x + r.w + 5 && y >= r.y - 3 && y < r.y + r.h + 3) return i;
+    int pad = (n == 7) ? 1 : 3;          // vertical slop; keep it under half the row gap
+    if (x >= r.x - 5 && x < r.x + r.w + 5 && y >= r.y - pad && y < r.y + r.h + pad) return i;
   }
   return -1;
 }
@@ -334,14 +339,15 @@ void drawMenu() {
 
 void drawSettings() {
   canvas.fillScreen(C_BLACK);
-  static char l0[24], l1[24], l2[24], l3[24];
+  static char l0[24], l1[24], l2[24], l3[24], l4[24];
   snprintf(l0, sizeof(l0), "Bright: %d%%", BRIGHT_PCT[S.bright]);
   if (DIM_MS[S.dim] == 0) snprintf(l1, sizeof(l1), "Dim: never");
   else                    snprintf(l1, sizeof(l1), "Dim: %lus", (unsigned long)(DIM_MS[S.dim] / 1000));
   snprintf(l2, sizeof(l2), "Group: %ums", PAUSE_MS[S.pause]);
   snprintf(l3, sizeof(l3), "Sound: %s", S.sound ? "On" : "Off");
-  const char* labels[6] = {l0, l1, l2, l3, "Encoder test", "Back"};
-  drawRows(labels, 6);
+  snprintf(l4, sizeof(l4), "Rotate: %d", S.rot * 90);
+  const char* labels[7] = {l0, l1, l2, l3, l4, "Encoder test", "Back"};
+  drawRows(labels, 7);
 }
 
 // Raw encoder view: shows every individual step so you can see what one detent really sends.
@@ -550,20 +556,21 @@ void handleTap(int x, int y) {
     }
 
     case SCR_SETTINGS: {
-      int r = hitRow(x, y, 6);
+      int r = hitRow(x, y, 7);
       if (r < 0) break;
       beep(1800, 15);
       if (r == 0)      { S.bright = (S.bright + 1) % sizeof(BRIGHT_PCT); applyBrightness(); }
       else if (r == 1) { S.dim = (S.dim + 1) % (sizeof(DIM_MS) / sizeof(DIM_MS[0])); }
       else if (r == 2) { S.pause = (S.pause + 1) % (sizeof(PAUSE_MS) / sizeof(PAUSE_MS[0])); }
       else if (r == 3) { S.sound = !S.sound; }
-      else if (r == 4) {
+      else if (r == 4) { S.rot = (S.rot + 1) % 4; M5Dial.Display.setRotation(S.rot); }
+      else if (r == 5) {
         encTestRaw = encTestAccum = 0; encTestPoints = 0; encTestN = 0;
         lastEncPos = M5Dial.Encoder.read();
         gotoScreen(SCR_ENCODER);
         break;
       }
-      else if (r == 5) { saveSettings(); gotoScreen(SCR_MENU); break; }
+      else if (r == 6) { saveSettings(); gotoScreen(SCR_MENU); break; }
       saveSettings();
       dirty = true;
       break;
@@ -607,6 +614,7 @@ void setup() {
   Serial.begin(115200);
 
   loadSettings();
+  M5Dial.Display.setRotation(S.rot);   // saved mounting orientation
 
   canvas.setColorDepth(16);
   if (!canvas.createSprite(240, 240)) {

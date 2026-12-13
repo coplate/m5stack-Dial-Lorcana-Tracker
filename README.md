@@ -13,7 +13,7 @@ Round-screen lore counter for Disney Lorcana. The screen is split: **opponent on
 | Tap centre pill (battery + ≡) | Open menu |
 
 **Menu:** History, Undo, Restart (with confirmation), Settings, Power off.
-**Settings** (tap a row to cycle it, saved to flash): brightness, dim timeout, spin-grouping pause, sound on/off.
+**Settings** (tap a row to cycle it, saved to flash): brightness, dim timeout, spin-grouping pause, sound on/off, screen rotation (0 / 90 / 180 / 270, default 0), and the Encoder test.
 
 Spinning is grouped: spin up three clicks, pause briefly, and it is logged as one `+3` entry. The pause length is adjustable. Net-zero spins (up then back down) log nothing.
 
