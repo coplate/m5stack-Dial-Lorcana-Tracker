@@ -1,0 +1,50 @@
+# Lorcana Lore Tracker for M5Stack Dial v1.1
+
+Round-screen lore counter for Disney Lorcana. The screen is split: **opponent on top, you on the bottom**. The half you're adjusting is lit up.
+
+## Controls
+
+| Input | Action |
+|---|---|
+| Spin knob | Change the selected player's lore (0-99) |
+| Click knob | Switch between you and your opponent |
+| Hold knob (~0.5 s) | Undo the last lore change |
+| Tap top / bottom half | Select that player |
+| Tap centre pill (battery + ≡) | Open menu |
+
+**Menu:** History, Undo, Restart (with confirmation), Settings, Power off.
+**Settings** (tap a row to cycle it, saved to flash): brightness, dim timeout, spin-grouping pause, sound on/off.
+
+Spinning is grouped: spin up three clicks, pause briefly, and it is logged as one `+3` entry. The pause length is adjustable. Net-zero spins (up then back down) log nothing.
+
+Beeps: different pitch for "me" vs "opponent" when switching, a lower beep for undo, a tick on menu taps.
+
+## What is (and isn't) recorded
+
+Only **who gained or lost lore, how much, in what order, and their total afterwards**. No timestamps, no turn counter, no timers, no notes. History holds the most recent 300 entries and is **not** saved across power-off (settings are).
+
+## Build and flash
+
+1. Install [PlatformIO](https://platformio.org/) (VS Code extension or CLI).
+2. Open this folder, then `pio run -t upload`.
+3. If upload fails, hold the **G0** button on the Stamp-S3A, power the Dial, release G0, and retry.
+
+## Things to tune on first run
+
+- **Encoder sensitivity:** if one click changes lore by 2 (or needs two clicks per point), change `ENCODER_COUNTS_PER_CLICK` in `main.cpp`. Uncomment `-DENCODER_DEBUG` in `platformio.ini` to print raw counts over serial. Flip `ENCODER_REVERSE` if clockwise goes down.
+- **Score text position:** adjust `SCORE_NUDGE` if the big numbers look off-centre in their half.
+- **Battery thresholds:** `BAT_GREEN_MIN` (3.80 V) and `BAT_YELLOW_MIN` (3.55 V). LiPo voltage sags under load, so treat the colours as a rough guide.
+
+## Battery indicator: needs one decision from you
+
+The Dial v1.1 has a LiPo connector and charger, and it needs GPIO46 held HIGH to stay on when running from battery (the firmware does this). I could not find a documented battery-voltage sense pin in M5Stack's docs, so `BAT_ADC_PIN` defaults to `-1` and the pill shows `--.--V` with a grey dot.
+
+Two ways to get a real reading:
+
+1. **Check the schematic** ([Sch_M5Dial.pdf](https://m5stack-doc.oss-cn-shenzhen.aliyuncs.com/499/Sch_M5Dial.pdf)) for a battery net going through a divider to a GPIO. If there is one, set `-DBAT_ADC_PIN=<gpio>` and `-DBAT_DIVIDER=<ratio>` in `platformio.ini`.
+2. **Add your own divider:** two equal resistors (e.g. 100 kΩ + 100 kΩ) from battery + to GND, midpoint to Port B's `IN` pin (GPIO1). Then use `-DBAT_ADC_PIN=1 -DBAT_DIVIDER=2.0`. Calibrate against a multimeter if the number is slightly off.
+
+## Power notes
+
+- **Power off** (menu) drops GPIO46 to cut battery power; press the **WAKE** button to turn back on. On USB power the board can't cut its own power, so it tells you to unplug.
+- The screen dims (not sleeps) after the timeout. The press or tap that wakes a dimmed screen is ignored so you don't change lore by accident; spinning the knob wakes it and counts.
