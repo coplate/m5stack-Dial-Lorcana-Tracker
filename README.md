@@ -31,7 +31,7 @@ Only **who gained or lost lore, how much, in what order, and their total afterwa
 
 ## Things to tune on first run
 
-- **Encoder sensitivity:** if one click changes lore by 2 (or needs two clicks per point), change `ENCODER_COUNTS_PER_CLICK` in `main.cpp`. Uncomment `-DENCODER_DEBUG` in `platformio.ini` to print raw counts over serial. Flip `ENCODER_REVERSE` if clockwise goes down.
+- **Encoder sensitivity:** open **Menu > Settings > Encoder test**. It shows the cumulative raw count, the last 6 raw steps (what each detent actually sends), and "Points", which is what the game would have scored. Spin one detent at a time: if each click sends `+4`, counts-per-click should be 4; if it sends `+2`, use 2; if it sends a mix like `+1 +1 +2`, pick the total per detent. Use the **-** / **+** buttons to change the value and keep spinning until one click equals one point. Tap the big number to reset the counters. Click the knob to save and exit. The value persists across power-off. (`ENCODER_COUNTS_PER_CLICK` in `main.cpp` is only the default.) Uncomment `-DENCODER_DEBUG` in `platformio.ini` to also print raw counts over serial. Flip `ENCODER_REVERSE` if clockwise goes down.
 - **Score text position:** adjust `SCORE_NUDGE` if the big numbers look off-centre in their half.
 - **Battery thresholds:** `BAT_GREEN_MIN` (3.80 V) and `BAT_YELLOW_MIN` (3.55 V). LiPo voltage sags under load, so treat the colours as a rough guide.
 

@@ -49,6 +49,7 @@ struct Settings {
   uint8_t dim    = 1;   // index into DIM_MS
   uint8_t pause  = 1;   // index into PAUSE_MS
   bool    sound  = true;
+  uint8_t cpc    = ENCODER_COUNTS_PER_CLICK;  // raw encoder counts per detent (tuned on the Encoder test screen)
 } S;
 
 Preferences prefs;
@@ -59,7 +60,9 @@ void loadSettings() {
   S.dim    = prefs.getUChar("dim", S.dim);
   S.pause  = prefs.getUChar("pz", S.pause);
   S.sound  = prefs.getBool("snd", S.sound);
+  S.cpc    = prefs.getUChar("cpc", S.cpc);
   prefs.end();
+  if (S.cpc < 1 || S.cpc > 16) S.cpc = ENCODER_COUNTS_PER_CLICK;
   if (S.bright >= sizeof(BRIGHT_PCT)) S.bright = 3;
   if (S.dim >= sizeof(DIM_MS) / sizeof(DIM_MS[0])) S.dim = 1;
   if (S.pause >= sizeof(PAUSE_MS) / sizeof(PAUSE_MS[0])) S.pause = 1;
@@ -71,6 +74,7 @@ void saveSettings() {
   prefs.putUChar("dim", S.dim);
   prefs.putUChar("pz", S.pause);
   prefs.putBool("snd", S.sound);
+  prefs.putUChar("cpc", S.cpc);
   prefs.end();
 }
 
@@ -93,7 +97,7 @@ const uint16_t C_GREY   = rgb(120, 120, 130);
 
 // ------------------------------------------------------------ game state ----
 enum Player : uint8_t { ME = 0, OPP = 1 };
-enum Screen : uint8_t { SCR_GAME, SCR_MENU, SCR_HISTORY, SCR_SETTINGS, SCR_CONFIRM };
+enum Screen : uint8_t { SCR_GAME, SCR_MENU, SCR_HISTORY, SCR_SETTINGS, SCR_CONFIRM, SCR_ENCODER };
 
 struct Entry {
   uint8_t player;   // who gained/lost lore
@@ -111,6 +115,13 @@ uint32_t lastSpinMs   = 0;
 Screen  screen     = SCR_GAME;
 int     histScroll = 0;
 bool    dirty      = true;
+
+// encoder test screen state
+long    encTestRaw    = 0;      // cumulative raw counts since entering / last reset
+long    encTestAccum  = 0;      // leftover counts toward the next "point"
+int     encTestPoints = 0;      // points the game would have scored with the current counts-per-click
+int     encTestLast[6] = {0};   // most recent raw steps, oldest first
+int     encTestN      = 0;
 
 M5Canvas canvas;                // full-screen off-screen buffer (no flicker)
 long    lastEncPos = 0;
@@ -236,17 +247,21 @@ void wake() {
 
 // --------------------------------------------------------------- drawing ----
 struct Row { int16_t x, y, w, h; };
-const int ROW_W[5] = {140, 170, 170, 170, 120};
-constexpr int ROW_Y0 = 26, ROW_H = 34, ROW_GAP = 6;
+// Button lists on the round screen: 5 rows (menu) or 6 rows (settings)
+const int ROW_W5[5] = {140, 170, 170, 170, 120};
+const int ROW_W6[6] = {120, 170, 170, 170, 170, 120};
 
-Row rowRect(int i) {
-  int w = ROW_W[i];
-  return {(int16_t)(120 - w / 2), (int16_t)(ROW_Y0 + i * (ROW_H + ROW_GAP)), (int16_t)w, (int16_t)ROW_H};
+Row rowRect(int i, int n) {
+  int w   = (n == 6) ? ROW_W6[i] : ROW_W5[i];
+  int h   = (n == 6) ? 30 : 34;
+  int gap = (n == 6) ? 4 : 6;
+  int y0  = 120 - (n * h + (n - 1) * gap) / 2;
+  return {(int16_t)(120 - w / 2), (int16_t)(y0 + i * (h + gap)), (int16_t)w, (int16_t)h};
 }
 
 int hitRow(int x, int y, int n) {
   for (int i = 0; i < n; i++) {
-    Row r = rowRect(i);
+    Row r = rowRect(i, n);
     if (x >= r.x - 5 && x < r.x + r.w + 5 && y >= r.y - 3 && y < r.y + r.h + 3) return i;
   }
   return -1;
@@ -257,7 +272,7 @@ void drawRows(const char* const* labels, int n, int dangerIdx = -1) {
   canvas.setTextSize(1);
   canvas.setTextDatum(middle_center);
   for (int i = 0; i < n; i++) {
-    Row r = rowRect(i);
+    Row r = rowRect(i, n);
     canvas.fillRoundRect(r.x, r.y, r.w, r.h, 10, i == dangerIdx ? C_DANGER : C_BTN);
     canvas.setTextColor(C_WHITE);
     canvas.drawString(labels[i], 120, r.y + r.h / 2);
@@ -325,8 +340,66 @@ void drawSettings() {
   else                    snprintf(l1, sizeof(l1), "Dim: %lus", (unsigned long)(DIM_MS[S.dim] / 1000));
   snprintf(l2, sizeof(l2), "Group: %ums", PAUSE_MS[S.pause]);
   snprintf(l3, sizeof(l3), "Sound: %s", S.sound ? "On" : "Off");
-  const char* labels[5] = {l0, l1, l2, l3, "Back"};
-  drawRows(labels, 5);
+  const char* labels[6] = {l0, l1, l2, l3, "Encoder test", "Back"};
+  drawRows(labels, 6);
+}
+
+// Raw encoder view: shows every individual step so you can see what one detent really sends.
+const int ENC_MINUS_X = 34, ENC_PLUS_X = 146, ENC_BTN_Y = 116, ENC_BTN_W = 60, ENC_BTN_H = 32;
+
+void drawEncoder() {
+  canvas.fillScreen(C_BLACK);
+  canvas.setTextDatum(middle_center);
+  canvas.setTextSize(1);
+  char buf[40];
+
+  canvas.setFont(&fonts::FreeSansBold9pt7b);
+  canvas.setTextColor(C_GREY);
+  canvas.drawString("ENCODER TEST", 120, 20);
+
+  canvas.setFont(&fonts::FreeSansBold24pt7b);
+  canvas.setTextColor(C_WHITE);
+  snprintf(buf, sizeof(buf), "%ld", encTestRaw);
+  canvas.drawString(buf, 120, 58);
+
+  canvas.setFont(&fonts::FreeSansBold9pt7b);
+  canvas.setTextColor(C_GREEN);
+  snprintf(buf, sizeof(buf), "Points: %+d", encTestPoints);
+  canvas.drawString(buf, 120, 92);
+
+  canvas.setFont(&fonts::FreeSans9pt7b);
+  canvas.setTextColor(C_GREY);
+  canvas.drawString("counts per click", 120, 106);
+
+  canvas.fillRoundRect(ENC_MINUS_X, ENC_BTN_Y, ENC_BTN_W, ENC_BTN_H, 10, C_BTN);
+  canvas.fillRoundRect(ENC_PLUS_X,  ENC_BTN_Y, ENC_BTN_W, ENC_BTN_H, 10, C_BTN);
+  canvas.setFont(&fonts::FreeSansBold12pt7b);
+  canvas.setTextColor(C_WHITE);
+  canvas.drawString("-", ENC_MINUS_X + ENC_BTN_W / 2, ENC_BTN_Y + ENC_BTN_H / 2);
+  canvas.drawString("+", ENC_PLUS_X + ENC_BTN_W / 2,  ENC_BTN_Y + ENC_BTN_H / 2);
+  snprintf(buf, sizeof(buf), "%d", S.cpc);
+  canvas.drawString(buf, 120, ENC_BTN_Y + ENC_BTN_H / 2);
+
+  // last raw steps, newest on the right
+  canvas.setFont(&fonts::FreeSans9pt7b);
+  canvas.setTextColor(C_WHITE);
+  if (encTestN == 0) {
+    canvas.setTextColor(C_GREY);
+    canvas.drawString("spin the knob...", 120, 172);
+  } else {
+    char line[40] = "";
+    int start = 6 - min(encTestN, 6);
+    for (int i = start; i < 6; i++) {
+      char one[8];
+      snprintf(one, sizeof(one), "%+d ", encTestLast[i]);
+      strlcat(line, one, sizeof(line));
+    }
+    canvas.drawString(line, 120, 172);
+  }
+
+  canvas.setTextColor(C_GREY);
+  canvas.drawString("tap # = reset", 120, 202);
+  canvas.drawString("knob = done", 120, 222);
 }
 
 void drawConfirm() {
@@ -388,6 +461,7 @@ void render() {
     case SCR_SETTINGS: drawSettings(); break;
     case SCR_CONFIRM:  drawConfirm();  break;
     case SCR_HISTORY:  drawHistory();  break;
+    case SCR_ENCODER:  drawEncoder();  break;
   }
   canvas.pushSprite(&M5Dial.Display, 0, 0);
 }
@@ -437,6 +511,11 @@ void handleKnobClick() {
     case SCR_GAME:     switchTo(selected == ME ? OPP : ME); break;
     case SCR_SETTINGS: gotoScreen(SCR_MENU); break;
     case SCR_CONFIRM:  gotoScreen(SCR_MENU); break;
+    case SCR_ENCODER:
+      saveSettings();
+      lastEncPos = M5Dial.Encoder.read();   // don't let test spins leak into the game
+      gotoScreen(SCR_SETTINGS);
+      break;
     default:           gotoScreen(SCR_GAME); break;
   }
 }
@@ -471,14 +550,20 @@ void handleTap(int x, int y) {
     }
 
     case SCR_SETTINGS: {
-      int r = hitRow(x, y, 5);
+      int r = hitRow(x, y, 6);
       if (r < 0) break;
       beep(1800, 15);
       if (r == 0)      { S.bright = (S.bright + 1) % sizeof(BRIGHT_PCT); applyBrightness(); }
       else if (r == 1) { S.dim = (S.dim + 1) % (sizeof(DIM_MS) / sizeof(DIM_MS[0])); }
       else if (r == 2) { S.pause = (S.pause + 1) % (sizeof(PAUSE_MS) / sizeof(PAUSE_MS[0])); }
       else if (r == 3) { S.sound = !S.sound; }
-      else if (r == 4) { saveSettings(); gotoScreen(SCR_MENU); break; }
+      else if (r == 4) {
+        encTestRaw = encTestAccum = 0; encTestPoints = 0; encTestN = 0;
+        lastEncPos = M5Dial.Encoder.read();
+        gotoScreen(SCR_ENCODER);
+        break;
+      }
+      else if (r == 5) { saveSettings(); gotoScreen(SCR_MENU); break; }
       saveSettings();
       dirty = true;
       break;
@@ -488,6 +573,21 @@ void handleTap(int x, int y) {
       if (y >= 145 && y <= 195) {
         if (x >= 25 && x <= 118)       { restartGame(); gotoScreen(SCR_GAME); }
         else if (x >= 122 && x <= 215) { beep(1800, 15); gotoScreen(SCR_MENU); }
+      }
+      break;
+
+    case SCR_ENCODER:
+      if (y >= ENC_BTN_Y && y <= ENC_BTN_Y + ENC_BTN_H) {
+        if (x >= ENC_MINUS_X - 8 && x <= ENC_MINUS_X + ENC_BTN_W + 8 && S.cpc > 1) {
+          S.cpc--; encTestAccum = 0; beep(1800, 15);
+        } else if (x >= ENC_PLUS_X - 8 && x <= ENC_PLUS_X + ENC_BTN_W + 8 && S.cpc < 16) {
+          S.cpc++; encTestAccum = 0; beep(1800, 15);
+        }
+        dirty = true;
+      } else if (y >= 34 && y <= 84) {            // tap the big number to reset the counters
+        encTestRaw = encTestAccum = 0; encTestPoints = 0; encTestN = 0;
+        beep(1200, 20);
+        dirty = true;
       }
       break;
 
@@ -538,12 +638,29 @@ void loop() {
 #ifdef ENCODER_DEBUG
   if (diff != 0) Serial.printf("encoder raw=%ld diff=%ld\n", pos, diff);
 #endif
-  int clicks = (int)(diff / ENCODER_COUNTS_PER_CLICK);
-  if (clicks != 0) {
-    lastEncPos += (long)clicks * ENCODER_COUNTS_PER_CLICK;
-    if (ENCODER_REVERSE) clicks = -clicks;
-    wake();
-    handleSpin(clicks);
+  if (screen == SCR_ENCODER) {
+    // Test screen: log every raw step, and show what the game would have scored.
+    if (diff != 0) {
+      long d = ENCODER_REVERSE ? -diff : diff;
+      lastEncPos = pos;
+      wake();
+      encTestRaw += d;
+      encTestAccum += d;
+      while (encTestAccum >= S.cpc)  { encTestAccum -= S.cpc; encTestPoints++; }
+      while (encTestAccum <= -S.cpc) { encTestAccum += S.cpc; encTestPoints--; }
+      for (int i = 0; i < 5; i++) encTestLast[i] = encTestLast[i + 1];
+      encTestLast[5] = (int)d;
+      if (encTestN < 6) encTestN++;
+      dirty = true;
+    }
+  } else {
+    int clicks = (int)(diff / S.cpc);
+    if (clicks != 0) {
+      lastEncPos += (long)clicks * S.cpc;
+      if (ENCODER_REVERSE) clicks = -clicks;
+      wake();
+      handleSpin(clicks);
+    }
   }
 
   // --- knob button (short click = switch player, hold = undo)

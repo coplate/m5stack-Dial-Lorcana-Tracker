@@ -40,3 +40,24 @@ I've updated `main.cpp`, `platformio.ini` and `README.md` for the MAX17048. It's
 - **Gauge library:** The code talks to the gauge through M5Unified's `M5.Ex_I2C`, which I believe is already set up for Port A on the Dial. If the gauge never shows up, tell me and I'll switch it to plain `Wire` on pins 13 and 15, or add a bus scan that prints to serial.
 
 The gauge also reports a state-of-charge percentage, but I kept the display to voltage and the colour dot since you want to be the percentage indicator yourself.
+=============================
+ME:
+can you create a option feature I can use to fine-tune ENCODER_COUNTS_PER_CLICK, I'm getting some clicks where I get multiple points, and some clicks whree I get no clicks.  So I'm thinking a button in the menu where I can just view the raw rotary encoder stuff printed to the screen?
+CLAUDE:
+I'll add an "Encoder test" screen under Settings. It shows live raw counts and each individual step, and lets you adjust counts-per-click on the spot. The value will be saved to flash.
+
+I've added an Encoder test screen to `main.cpp` and updated the README. Open it from **Menu → Settings → Encoder test**. I haven't compiled it.
+
+**What the screen shows**
+- **Raw count:** The big number is the running total of raw encoder counts.
+- **Last 6 steps:** The most recent raw steps appear on one line, newest on the right (for example `+1 +1 +2 +1`). This is the main clue for your problem, because it shows what one physical click actually sends.
+- **Points:** This is what the game would have scored using the current counts-per-click setting.
+- **Adjusting:** The **-** and **+** buttons change counts-per-click live. The value is saved to flash when you click the knob to exit, and the `ENCODER_COUNTS_PER_CLICK` constant in the code is now just the default.
+- **Reset:** Tapping the big number zeroes the counters.
+
+**How to tune it**
+1. Spin exactly one detent at a time and watch the step line.
+2. If every click sends the same amount (say `+4`), set counts-per-click to that number.
+3. If the amounts vary, such as `+2` on one click and `+4` on another, the encoder is skipping or double-counting steps. In that case, tell me what the step line shows and I can add debouncing or a different decoding approach.
+
+Settings now has six rows (Bright, Dim, Group, Sound, Encoder test, Back), so the rows are a bit shorter than before.
