@@ -2,6 +2,9 @@
 
 Round-screen lore counter for Disney Lorcana. The screen is split: **opponent on top, you on the bottom**. The half you're adjusting is lit up.
 
+
+Coded with the free version of claude, with my prompts in the claude-chat-history.md file.
+
 ## Controls
 
 | Input | Action |
