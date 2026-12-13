@@ -22,6 +22,11 @@
 #define BAT_DIVIDER 2.0f        // battery volts = pin volts * BAT_DIVIDER
 #endif
 
+#ifndef BAT_GAUGE_MAX17048
+#define BAT_GAUGE_MAX17048 1    // MAX17048 fuel gauge on Port A (I2C 0x36); takes priority over BAT_ADC_PIN
+#endif
+constexpr uint8_t  MAX17048_ADDR           = 0x36;
+
 constexpr int      HOLD_PIN                = 46;  // Dial v1.1: must be HIGH to stay on battery power
 constexpr int      ENCODER_COUNTS_PER_CLICK = 4;  // tune with -DENCODER_DEBUG if one click != one point
 constexpr bool     ENCODER_REVERSE         = false;
@@ -180,7 +185,23 @@ void restartGame() {
 
 // --------------------------------------------------------------- battery ----
 void updateBattery() {
-#if BAT_ADC_PIN >= 0
+#if BAT_GAUGE_MAX17048
+  uint32_t nowMs = millis();
+  if (lastBat != 0 && nowMs - lastBat < 2000) return;
+  lastBat = nowMs;
+  uint8_t ver[2], vcell[2];
+  bool ok = M5.Ex_I2C.readRegister(MAX17048_ADDR, 0x08, ver, 2, 100000) &&          // VERSION (0x001x)
+            ((((ver[0] << 8) | ver[1]) & 0xFFF0) == 0x0010) &&
+            M5.Ex_I2C.readRegister(MAX17048_ADDR, 0x02, vcell, 2, 100000);          // VCELL, 78.125 uV/LSB
+  if (ok) {
+    float v = ((vcell[0] << 8) | vcell[1]) * 78.125e-6f;
+    batV = batValid ? (batV * 0.7f + v * 0.3f) : v;
+    batValid = true;
+  } else {
+    batValid = false;                       // gauge missing/unreachable -> grey dot, "--.--V"
+  }
+  dirty = true;
+#elif BAT_ADC_PIN >= 0
   uint32_t now = millis();
   if (lastBat != 0 && now - lastBat < 2000) return;
   lastBat = now;

@@ -35,7 +35,19 @@ Only **who gained or lost lore, how much, in what order, and their total afterwa
 - **Score text position:** adjust `SCORE_NUDGE` if the big numbers look off-centre in their half.
 - **Battery thresholds:** `BAT_GREEN_MIN` (3.80 V) and `BAT_YELLOW_MIN` (3.55 V). LiPo voltage sags under load, so treat the colours as a rough guide.
 
-## Battery indicator: needs one decision from you
+## Battery indicator with a MAX17048 gauge (default)
+
+The firmware reads cell voltage from a MAX17048 on **Port A** (red connector): `SDA = G13`, `SCL = G15`, address `0x36`. Wiring:
+
+- Gauge `SDA` / `SCL` / `GND` to Port A's SDA / SCL / GND.
+- The gauge's battery input goes **directly across the LiPo** (battery + and -, in parallel with the Dial's battery connector). It measures the cell itself, so don't power the cell *through* the gauge.
+- Gauge power: the chip runs from the cell, but many breakouts have a separate `VIN`. I couldn't confirm the Port A 5 V pin is live on battery alone, so check on the bench with USB unplugged.
+
+If the gauge isn't found, the pill shows a grey dot and `--.--V`. The gauge also reports state-of-charge (register `0x04`) if you ever want a percentage; the firmware currently shows voltage only, as you asked.
+
+The sections below describe the ADC alternative (set `-DBAT_GAUGE_MAX17048=0` to use it).
+
+## Battery indicator via ADC (alternative)
 
 The Dial v1.1 has a LiPo connector and charger, and it needs GPIO46 held HIGH to stay on when running from battery (the firmware does this). I could not find a documented battery-voltage sense pin in M5Stack's docs, so `BAT_ADC_PIN` defaults to `-1` and the pill shows `--.--V` with a grey dot.
 

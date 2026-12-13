@@ -25,3 +25,18 @@ The lore tracker is written as a PlatformIO project (`main.cpp`, `platformio.ini
 3. **Score position:** The big numbers may need a pixel nudge via `SCORE_NUDGE`.
 
 Once it's running, tell me what feels off and I can adjust the layout, add a win-at-20 indicator, or make history survive power-off.
+=============================
+ME:
+ok, this device does not have a way to read the battery directly, so I was going to buy an MAX17048 i2c battery gauge, can this be integrated easily?
+
+CLAUDE:
+Yes, that's an easy swap. The MAX17048 is a plain I2C chip at address 0x36 that reports cell voltage and state-of-charge, and Port A on the Dial (SDA on G13, SCL on G15) already exposes I2C. I'll add it to the firmware now.
+
+I've updated `main.cpp`, `platformio.ini` and `README.md` for the MAX17048. It's on by default, and nothing here has been compiled or tested on hardware.
+
+- **Voltage on the pill:** The firmware reads the gauge over Port A every 2 seconds, smooths the reading and shows it in the pill. The dot is green at 3.80 V or above, yellow from 3.55 V, and red below that. If the gauge doesn't respond, it shows a grey dot and `--.--V`. The old ADC option is still there if you set `-DBAT_GAUGE_MAX17048=0`.
+- **Wiring:** Connect the gauge's SDA, SCL and GND to Port A. Wire its battery input directly across the LiPo, in parallel with the Dial's battery connector, rather than running the cell's power through the gauge.
+- **Gauge power:** I couldn't confirm that Port A's 5V pin stays powered when the Dial runs on battery alone. Test with USB unplugged, and if the pin is dead, power the gauge from the cell.
+- **Gauge library:** The code talks to the gauge through M5Unified's `M5.Ex_I2C`, which I believe is already set up for Port A on the Dial. If the gauge never shows up, tell me and I'll switch it to plain `Wire` on pins 13 and 15, or add a bus scan that prints to serial.
+
+The gauge also reports a state-of-charge percentage, but I kept the display to voltage and the colour dot since you want to be the percentage indicator yourself.
